@@ -1,0 +1,31 @@
+# Build artifacts — these are generated inside the Containerfile builder stage
+dist/
+target/
+
+# Git history — not needed in the image, saves significant layer size
+.git/
+.gitignore
+
+# Model weights — never commit these and never include in the image
+*.onnx
+*.ot
+*.gguf
+wasm-hashes.txt
+
+# Development artifacts
+node_modules/
+.env
+*.env.*
+
+# IDE / OS cruft
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# CI / docs not needed in the build
+.github/
+docs/
+eval/
+experiments/

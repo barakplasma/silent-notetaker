@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "silent-notetaker.fullname" . }}-test-coi
+  labels:
+    {{- include "silent-notetaker.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  containers:
+    - name: test-coi-headers
+      image: curlimages/curl:8.7.1
+      command:
+        - sh
+        - -c
+        - |
+          set -e
+          BASE="http://{{ include "silent-notetaker.fullname" . }}:{{ .Values.service.port }}"
+
+          echo "▸ Health probe..."
+          curl -sf "${BASE}/healthz" | grep -q "OK"
+          echo "  ✓ /healthz → OK"
+
+          echo "▸ Cross-Origin-Opener-Policy..."
+          curl -sI "${BASE}/" | grep -i "cross-origin-opener-policy" | grep -qi "same-origin"
+          echo "  ✓ COOP: same-origin"
+
+          echo "▸ Cross-Origin-Embedder-Policy..."
+          curl -sI "${BASE}/" | grep -i "cross-origin-embedder-policy" | grep -qi "require-corp"
+          echo "  ✓ COEP: require-corp"
+
+          echo "▸ Content-Security-Policy present..."
+          curl -sI "${BASE}/" | grep -i "content-security-policy" | grep -q "."
+          echo "  ✓ CSP header present"
+
+          {{- if .Values.proxy.enabled }}
+          echo "▸ runtime-config.js served..."
+          curl -sf "${BASE}/runtime-config.js" | grep -q "__SN_TF_REMOTE_HOST"
+          echo "  ✓ runtime-config.js contains proxy globals"
+
+          echo "▸ HF proxy route reachable (HEAD)..."
+          curl -sI "${BASE}/_hf/" | head -1 | grep -qE "^HTTP/[0-9.]+ [2-4]"
+          echo "  ✓ /_hf/ proxy route responds"
+          {{- end }}
+
+          echo "✓ All COI header checks passed."

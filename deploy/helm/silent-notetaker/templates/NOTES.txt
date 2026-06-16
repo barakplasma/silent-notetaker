@@ -1,0 +1,26 @@
+Silent Notetaker has been deployed.
+
+Access the app:
+{{- if .Values.ingress.enabled }}
+  https://{{ .Values.ingress.host }}/
+{{- else }}
+  kubectl port-forward svc/{{ include "silent-notetaker.fullname" . }} 8080:{{ .Values.service.port }}
+  Then open http://localhost:8080
+{{- end }}
+
+Proxy mode: {{ if .Values.proxy.enabled }}ENABLED{{ else }}DISABLED (direct HuggingFace){{ end }}
+Cache:       {{ if .Values.cache.enabled }}ENABLED ({{ .Values.cache.size }} PVC, TTL {{ .Values.cache.ttl }}){{ else }}DISABLED{{ end }}
+
+Verification:
+  # Cross-origin isolation headers (required for SharedArrayBuffer / multi-thread WASM):
+  curl -sI <URL>/ | grep -iE 'coop|coep|csp'
+
+  # Health probe:
+  curl -s <URL>/healthz
+
+  # Proxy + cache (replace <sha> with a real revision hash):
+  curl -sI "<URL>/_hf/lokkju/nemotron-speech-streaming-en-0.6b-int8/resolve/<sha>/tokenizer.model"
+  # Second request should show: Cache-Status: HIT
+
+  # Run Helm tests:
+  helm test {{ .Release.Name }}

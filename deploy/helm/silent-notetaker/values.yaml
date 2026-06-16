@@ -1,0 +1,95 @@
+# values.yaml — Silent Notetaker Helm chart defaults.
+
+# Container image.  Override image.tag to pin a specific build.
+image:
+  repository: ghcr.io/barakplasma/silent-notetaker
+  pullPolicy: IfNotPresent
+  tag: "latest"
+
+# RWO + big cache volume means one replica is the right default.
+# Scale-out requires switching cache.storageClass to RWX (e.g. NFS, CephFS).
+replicaCount: 1
+
+# Resource requests / limits.  The proxy is mostly I/O-bound; 256 Mi / 0.25 CPU
+# is sufficient for light single-user use; raise for shared deployments.
+resources:
+  requests:
+    memory: "256Mi"
+    cpu: "250m"
+  limits:
+    memory: "512Mi"
+    cpu: "1"
+
+# ── Proxy / model registry cache ─────────────────────────────────────────────
+proxy:
+  # enabled: true  → same-origin caching proxy active; runtime-config.js sets
+  #                  window globals so every engine loader fetches from this origin.
+  # enabled: false → no-op runtime-config.js; model fetches go to huggingface.co
+  #                  directly (Cloudflare Pages behaviour preserved).
+  enabled: true
+
+  # proxyBase: leave empty to auto-derive from request origin (Location header in
+  # runtime-config.js uses `location.origin`). Set to a fixed HTTPS URL for
+  # multi-ingress deployments where the pod's origin differs from the public URL.
+  proxyBase: ""
+
+  # Upstream base URLs (override only if mirrors differ from the defaults).
+  upstreams:
+    huggingface: "https://huggingface.co"
+    lfs: "https://cdn-lfs.huggingface.co"
+    jsdelivr: "https://cdn.jsdelivr.net"
+    pyke: "https://cdn.pyke.io"
+
+# ── On-disk model weight cache (Souin / nuts) ─────────────────────────────────
+cache:
+  enabled: true
+  # Default size covers Voxtral 2.7 GB + Nemotron encoder 881 MB + headroom.
+  size: "20Gi"
+  # TTL for cached responses.  HF LFS bodies are immutable (SHA-addressed) so
+  # they survive restarts cleanly.  Longer values reduce cold-start re-downloads.
+  ttl: "168h"
+  # storageClass: "" uses the cluster default.  Switch to an RWX class when
+  # replicaCount > 1.
+  storageClass: ""
+
+# ── Ingress ───────────────────────────────────────────────────────────────────
+ingress:
+  enabled: false
+  className: ""
+  host: "silent-notetaker.example.com"
+  tls:
+    enabled: false
+    secretName: "silent-notetaker-tls"
+  annotations: {}
+
+# ── CSP variant ───────────────────────────────────────────────────────────────
+csp:
+  # dropExternalOrigins: true (default) → fully self-contained CSP; connect-src
+  #   and script-src collapse to 'self' because all CDN traffic is proxied.
+  # dropExternalOrigins: false → hybrid CSP that also allows the external CDN
+  #   origins (fallback for partial proxy deployments).
+  dropExternalOrigins: true
+
+# ── Service ───────────────────────────────────────────────────────────────────
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+# ── Security context ──────────────────────────────────────────────────────────
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false   # Caddy writes /data (cache) and /config
+  capabilities:
+    drop:
+      - ALL
+
+# ── Pod scheduling ────────────────────────────────────────────────────────────
+nodeSelector: {}
+tolerations: []
+affinity: {}

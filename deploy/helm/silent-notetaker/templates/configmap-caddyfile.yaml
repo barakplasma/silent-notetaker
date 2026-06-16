@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "silent-notetaker.fullname" . }}-caddyfile
+  labels:
+    {{- include "silent-notetaker.labels" . | nindent 4 }}
+data:
+  Caddyfile: |
+    {
+        order cache before reverse_proxy
+        admin off
+        auto_https off
+
+        {{- if .Values.cache.enabled }}
+        cache {
+            ttl {{ .Values.cache.ttl }}
+            nuts {
+                path /data/cache
+            }
+            default_cache_control no-cache
+            stale 86400s
+        }
+        {{- end }}
+    }
+
+    :8080 {
+        header {
+            Cross-Origin-Opener-Policy "same-origin"
+            Cross-Origin-Embedder-Policy "require-corp"
+            Cross-Origin-Resource-Policy "same-origin"
+            {{- if .Values.csp.dropExternalOrigins }}
+            Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob: 'self'; connect-src 'self' blob: data:; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'"
+            {{- else }}
+            Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net; worker-src blob: 'self'; connect-src 'self' blob: data: https://huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cdn.jsdelivr.net https://cdn.pyke.io; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'"
+            {{- end }}
+            X-Content-Type-Options "nosniff"
+            -Server
+        }
+
+        handle /healthz {
+            respond "OK" 200
+        }
+
+        {{- if .Values.proxy.enabled }}
+        handle_path /_hf/* {
+            {{- if .Values.cache.enabled }}
+            cache
+            {{- end }}
+            reverse_proxy {{ .Values.proxy.upstreams.huggingface }} {
+                header_up Host {{ .Values.proxy.upstreams.huggingface | trimPrefix "https://" | trimPrefix "http://" }}
+                header_up -Cookie
+                header_down -Set-Cookie
+                header_down Location "^https://cdn-lfs\.huggingface\.co(/.*)$" "/_lfs{1}"
+                header_down Location "^https://cdn-lfs-us-1\.huggingface\.co(/.*)$" "/_lfs{1}"
+            }
+        }
+
+        handle_path /_lfs/* {
+            {{- if .Values.cache.enabled }}
+            cache
+            {{- end }}
+            reverse_proxy {{ .Values.proxy.upstreams.lfs }} {
+                header_up Host {{ .Values.proxy.upstreams.lfs | trimPrefix "https://" | trimPrefix "http://" }}
+                header_up -Cookie
+                header_down -Set-Cookie
+            }
+        }
+
+        handle_path /_jsdelivr/* {
+            {{- if .Values.cache.enabled }}
+            cache
+            {{- end }}
+            reverse_proxy {{ .Values.proxy.upstreams.jsdelivr }} {
+                header_up Host {{ .Values.proxy.upstreams.jsdelivr | trimPrefix "https://" | trimPrefix "http://" }}
+                header_up -Cookie
+                header_down -Set-Cookie
+            }
+        }
+
+        handle_path /_pyke/* {
+            {{- if .Values.cache.enabled }}
+            cache
+            {{- end }}
+            reverse_proxy {{ .Values.proxy.upstreams.pyke }} {
+                header_up Host {{ .Values.proxy.upstreams.pyke | trimPrefix "https://" | trimPrefix "http://" }}
+                header_up -Cookie
+                header_down -Set-Cookie
+            }
+        }
+        {{- end }}
+
+        handle {
+            root * /srv
+            file_server
+            try_files {path} /index.html
+        }
+    }

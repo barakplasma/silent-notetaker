@@ -39,7 +39,17 @@ export function raiseOrtWasmThreads(desired) {
     if (!ort) return;
     let tries = 0;
     const tick = () => {
-      try { if (ort.env && ort.env.wasm) { ort.env.wasm.numThreads = desired; return; } } catch (_) { return; }
+      try {
+        if (ort.env && ort.env.wasm) {
+          ort.env.wasm.numThreads = desired;
+          // Proxy mode: route ort-web WASM runtime fetches through the same-origin
+          // cache proxy instead of cdn.pyke.io (set by runtime-config.js).
+          if (typeof window !== 'undefined' && window.__SN_ORT_BASE) {
+            ort.env.wasm.wasmPaths = window.__SN_ORT_BASE;
+          }
+          return;
+        }
+      } catch (_) { return; }
       if (++tries < 100) setTimeout(tick, 10);
     };
     tick();
