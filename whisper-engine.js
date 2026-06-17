@@ -130,6 +130,11 @@ export class WhisperEngine {
           dtype: config.dtype || 'fp32',
           device: config.device || 'wasm',
           language: config.language || 'en',
+          // Proxy mode: pass globals set by runtime-config.js so the blob worker
+          // (which has no window access) fetches from the same-origin cache proxy.
+          ...(window.__SN_TF_LIB       ? { tfLibUrl: window.__SN_TF_LIB }                   : {}),
+          ...(window.__SN_TF_REMOTE_HOST  ? { remoteHost: window.__SN_TF_REMOTE_HOST }         : {}),
+          ...(window.__SN_TF_PATH_TEMPLATE ? { remotePathTemplate: window.__SN_TF_PATH_TEMPLATE } : {}),
         }});
       }
       this._worker.postMessage({ type: 'init' });

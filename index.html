@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <!-- Synchronous proxy config: sets window.__SN_* globals before any engine import.
+       Default (repo copy) is a no-op; Helm ConfigMap overlays /srv/runtime-config.js
+       with the proxy-enabled version for self-hosted deploys. -->
+  <script src="/runtime-config.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Silent Notetaker</title>
   <!-- Storage is Rust/WASM (storage-engine.js → crates/silent-web/pkg). Dexie
@@ -2475,7 +2479,14 @@ class QuestionGenerator {
       // catch paths run — SmartQ unwedges its scheduler, LiveOutline requeues.
       this.terminate();
     };
-    this.worker.postMessage({ type: 'configure', config: this.config });
+    // Proxy mode: extend configure with globals from runtime-config.js so the
+    // dedicated worker (no window access) fetches from the same-origin cache proxy.
+    this.worker.postMessage({ type: 'configure', config: {
+      ...this.config,
+      ...(window.__SN_TF_LIB_V4       ? { tfLibUrl: window.__SN_TF_LIB_V4 }                     : {}),
+      ...(window.__SN_TF_REMOTE_HOST   ? { remoteHost: window.__SN_TF_REMOTE_HOST }               : {}),
+      ...(window.__SN_TF_PATH_TEMPLATE ? { remotePathTemplate: window.__SN_TF_PATH_TEMPLATE }     : {}),
+    }});
   }
   load() {
     if (this.ready) return Promise.resolve();
@@ -3892,14 +3903,23 @@ class TranscriptionManager {
       throw new Error(`Microphone access denied: ${err.message}`);
     }
 
-    // Dynamic import of Transformers.js (ESM module via importmap)
+    // Dynamic import of Transformers.js (ESM module via importmap).
+    // Proxy mode: window.__SN_TF_LIB_V4 (set by runtime-config.js) routes the
+    // fetch through the same-origin cache proxy instead of cdn.jsdelivr.net.
     this.onStatus('Loading Transformers.js...', 5);
     let BaseStreamer, VoxtralRealtimeForConditionalGeneration, VoxtralRealtimeProcessor;
     try {
-      const tfjs = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.0.0-next.7/dist/transformers.min.js');
+      const _tfLibV4 = window.__SN_TF_LIB_V4
+        || 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.0.0-next.7/dist/transformers.min.js';
+      const tfjs = await import(_tfLibV4);
       BaseStreamer = tfjs.BaseStreamer;
       VoxtralRealtimeForConditionalGeneration = tfjs.VoxtralRealtimeForConditionalGeneration;
       VoxtralRealtimeProcessor = tfjs.VoxtralRealtimeProcessor;
+      // Proxy mode: route Voxtral model weight fetches through the same-origin proxy.
+      if (window.__SN_TF_REMOTE_HOST) {
+        tfjs.env.remoteHost = window.__SN_TF_REMOTE_HOST;
+        if (window.__SN_TF_PATH_TEMPLATE) tfjs.env.remotePathTemplate = window.__SN_TF_PATH_TEMPLATE;
+      }
     } catch (err) {
       throw new Error(`Failed to load Transformers.js: ${err.message}. Make sure you're using Chrome 113+ with WebGPU enabled.`);
     }

@@ -1,0 +1,109 @@
+# Caddyfile — Silent Notetaker self-hosted container.
+#
+# Serves the static app from /srv AND acts as a same-origin caching reverse
+# proxy in front of HuggingFace, cdn-lfs.huggingface.co, cdn.jsdelivr.net, and
+# cdn.pyke.io so every fetch (model weights, WASM runtimes, transformers.js lib)
+# comes from one origin.  TLS terminates at the Ingress — Caddy listens on 8080.
+#
+# Proxy routes:
+#   /_hf/*         → https://huggingface.co          (model files; rewrites LFS redirects)
+#   /_lfs/*        → https://cdn-lfs.huggingface.co  (multi-GB LFS bodies; long TTL)
+#   /_jsdelivr/*   → https://cdn.jsdelivr.net         (transformers.js lib)
+#   /_pyke/*       → https://cdn.pyke.io              (ort-web WASM runtime)
+#
+# Souin on-disk cache (github.com/caddyserver/cache-handler) stores proxied
+# responses on a persistent PVC so weights survive pod restarts.
+{
+    order cache before reverse_proxy
+    admin off
+    auto_https off
+
+    # Souin cache — global defaults (overridden per Helm values via ConfigMap).
+    # nuts: simple embedded KV store, writes to the cache PVC mounted at /data/cache.
+    cache {
+        ttl 168h
+        nuts {
+            path /data/cache
+        }
+        # Cache-Control passthrough: upstream immutable / no-store headers are honoured.
+        default_cache_control no-cache
+        stale 86400s
+    }
+}
+
+:8080 {
+    # ── Cross-origin isolation headers (every response) ──────────────────────
+    # CSP: self-contained variant — all CDN origins proxied same-origin so
+    # connect-src / script-src collapse to 'self'.  Cloudflare Pages uses the
+    # _headers file; this Caddy variant is independent (not covered by gen-headers
+    # parity test) so it is set here.
+    header {
+        Cross-Origin-Opener-Policy "same-origin"
+        Cross-Origin-Embedder-Policy "require-corp"
+        Cross-Origin-Resource-Policy "same-origin"
+        Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob: 'self'; connect-src 'self' blob: data:; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'"
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+
+    # ── Health probe (Kubernetes liveness / readiness) ────────────────────────
+    handle /healthz {
+        respond "OK" 200
+    }
+
+    # ── HuggingFace model files ───────────────────────────────────────────────
+    # LFS redirect handling: HF replies with 302 → cdn-lfs.huggingface.co for the
+    # multi-GB encoder bodies.  We rewrite the Location header to /_lfs/ so the
+    # browser follows the redirect within the same origin (never leaves the proxy).
+    handle_path /_hf/* {
+        cache
+        reverse_proxy https://huggingface.co {
+            header_up Host huggingface.co
+            header_up -Cookie
+            header_down -Set-Cookie
+            # Rewrite LFS redirect targets to same-origin proxy paths.
+            header_down Location "^https://cdn-lfs\.huggingface\.co(/.*)$" "/_lfs{1}"
+            header_down Location "^https://cdn-lfs-us-1\.huggingface\.co(/.*)$" "/_lfs{1}"
+        }
+    }
+
+    # ── HuggingFace LFS CDN (multi-GB weight bodies) ─────────────────────────
+    # Revisions are content-addressed SHAs → effectively immutable → long TTL.
+    handle_path /_lfs/* {
+        cache
+        reverse_proxy https://cdn-lfs.huggingface.co {
+            header_up Host cdn-lfs.huggingface.co
+            header_up -Cookie
+            header_down -Set-Cookie
+        }
+    }
+
+    # ── jsDelivr CDN (transformers.js library) ───────────────────────────────
+    handle_path /_jsdelivr/* {
+        cache
+        reverse_proxy https://cdn.jsdelivr.net {
+            header_up Host cdn.jsdelivr.net
+            header_up -Cookie
+            header_down -Set-Cookie
+        }
+    }
+
+    # ── cdn.pyke.io (ort-web WASM runtime + simd/threads variants) ───────────
+    handle_path /_pyke/* {
+        cache
+        reverse_proxy https://cdn.pyke.io {
+            header_up Host cdn.pyke.io
+            header_up -Cookie
+            header_down -Set-Cookie
+        }
+    }
+
+    # ── Static app fallback ───────────────────────────────────────────────────
+    # Caddy serves application/wasm and supports range requests natively.
+    # Static assets get no-cache (short TTL) so the UI deploys cleanly.
+    handle {
+        root * /srv
+        file_server
+        try_files {path} /index.html
+    }
+}

@@ -58,12 +58,21 @@ export const EXECUTOR_WORKER_SRC = `
 // dynamic form of the same URL loads fine and failures surface as catchable
 // rejections inside init → the 'error' message path. Same fix as
 // question-worker.js — keep the two in sync.
-const _tf = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/dist/transformers.min.js')
-  .then((m) => {
-    m.env.allowLocalModels = false;
-    m.env.useBrowserCache = true;
-    return m;
-  });
+//
+// Lazy: deferred until getTf() so the URL can be overridden via 'configure'
+// (proxy mode passes tfLibUrl from window.__SN_TF_LIB through whisper-engine).
+const _DEFAULT_TF_LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/dist/transformers.min.js';
+let _tfPromise = null;
+function getTf() {
+  if (!_tfPromise) {
+    _tfPromise = import(config.tfLibUrl || _DEFAULT_TF_LIB).then((m) => {
+      m.env.allowLocalModels = false;
+      m.env.useBrowserCache = true;
+      return m;
+    });
+  }
+  return _tfPromise;
+}
 
 let transcriber = null;
 let isInitializing = false;
@@ -94,7 +103,10 @@ self.onmessage = async (e) => {
     if (isInitializing || transcriber) return;
     isInitializing = true;
     try {
-      const { pipeline } = await _tf;   // CDN import failure lands in this catch → 'error' (loud)
+      const { pipeline, env } = await getTf();   // CDN import failure lands in this catch → 'error' (loud)
+      // Proxy mode: route model weight fetches through the same-origin cache proxy.
+      if (config.remoteHost) env.remoteHost = config.remoteHost;
+      if (config.remotePathTemplate) env.remotePathTemplate = config.remotePathTemplate;
       let device = config.device === 'auto' ? await detectBestDevice() : config.device;
       const modelName = config.model.split('/').pop();
       const dtypeLabel = config.dtype === 'fp32' ? 'full precision' : config.dtype;

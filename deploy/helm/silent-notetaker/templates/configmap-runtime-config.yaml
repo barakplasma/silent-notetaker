@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "silent-notetaker.fullname" . }}-runtime-config
+  labels:
+    {{- include "silent-notetaker.labels" . | nindent 4 }}
+data:
+  runtime-config.js: |
+    // runtime-config.js — Helm ConfigMap overlay.
+    // Sets window globals before any engine import so every loader fetches
+    // model weights and CDN assets from this pod's same-origin cache proxy.
+    {{- if .Values.proxy.enabled }}
+    (function () {
+      var o = {{ if .Values.proxy.proxyBase }}{{ .Values.proxy.proxyBase | quote }}{{ else }}location.origin{{ end }};
+      // nemotron-engine.js: override model base URL to use the HF proxy.
+      window.__NEMOTRON_MODEL_BASE =
+        o + '/_hf/lokkju/nemotron-speech-streaming-en-0.6b-int8/resolve/95df6c82aa796a3fc793f87633dcdb017ac12c07/';
+      // diarization-engine.js: override TitaNet ONNX URL.
+      window.TITANET_URL =
+        o + '/_hf/FluffyBunnies/titanet-small-onnx/resolve/5fae6d4e517a019cab845fd98935fd5b3776dfed/titanet.onnx';
+      // transformers.js env.remoteHost / remotePathTemplate (Whisper + Voxtral + questions).
+      window.__SN_TF_REMOTE_HOST    = o + '/_hf/';
+      window.__SN_TF_PATH_TEMPLATE  = '{model}/resolve/{revision}/';
+      // ort-web WASM runtime paths (ort-web-loader.js).
+      window.__SN_ORT_BASE          = o + '/_pyke/';
+      // transformers.js lib CDN URLs (versioned; whisper uses v3, voxtral/questions use v4).
+      window.__SN_TF_LIB    = o + '/_jsdelivr/npm/@huggingface/transformers@3/dist/transformers.min.js';
+      window.__SN_TF_LIB_V4 = o + '/_jsdelivr/npm/@huggingface/transformers@4.0.0-next.7/dist/transformers.min.js';
+      // sensevoice-engine.js: override sherpa-onnx artifact base URL.
+      window.__SN_SENSEVOICE_BASE =
+        o + '/_hf/spaces/k2-fsa/web-assembly-vad-asr-sherpa-onnx-zh-en-ja-ko-cantonese-sense-voice/resolve/main';
+    })();
+    {{- else }}
+    (function () {
+      // Proxy disabled — engine loaders use their built-in CDN / HF defaults.
+    })();
+    {{- end }}

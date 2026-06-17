@@ -43,7 +43,10 @@
 // ── RE-HOST: change this ONE line when Mike re-hosts the sherpa artifacts ──
 //   (a5-sensevoice-prep prepped the first-party HF upload, mirroring the TitaNet
 //    re-host). Until then this Space path is 401-dead and a LIVE run cannot load.
-const SPACE_BASE = 'https://huggingface.co/spaces/k2-fsa/web-assembly-vad-asr-sherpa-onnx-zh-en-ja-ko-cantonese-sense-voice/resolve/main';
+//   Self-hosted proxy: set window.__SN_SENSEVOICE_BASE before the engine loads
+//   (runtime-config.js does this when proxy.enabled=true in the Helm chart).
+const SPACE_BASE = (typeof window !== 'undefined' && window.__SN_SENSEVOICE_BASE)
+  || 'https://huggingface.co/spaces/k2-fsa/web-assembly-vad-asr-sherpa-onnx-zh-en-ja-ko-cantonese-sense-voice/resolve/main';
 
 const DEFAULT_PKG_URL = new URL('./crates/silent-web/pkg/silent_web.js', import.meta.url).href;
 

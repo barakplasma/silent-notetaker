@@ -26,12 +26,21 @@
 // (silent wedge: questions + live outline starve forever). The dynamic form
 // of the SAME URL loads fine, and a failure here surfaces as a catchable
 // rejection inside load() → 'loadfailed' → the main thread's loud fallback.
-const _tf = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.0.0-next.7/dist/transformers.min.js')
-  .then((m) => {
-    m.env.allowLocalModels = false;
-    m.env.useBrowserCache = true;
-    return m;
-  });
+//
+// Lazy: deferred until getTf() so the URL can be overridden via 'configure'
+// (proxy mode passes tfLibUrl from window.__SN_TF_LIB_V4 through index.html).
+const _DEFAULT_TF_LIB_V4 = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.0.0-next.7/dist/transformers.min.js';
+let _tf = null;
+function getTf() {
+  if (!_tf) {
+    _tf = import(config.tfLibUrl || _DEFAULT_TF_LIB_V4).then((m) => {
+      m.env.allowLocalModels = false;
+      m.env.useBrowserCache = true;
+      return m;
+    });
+  }
+  return _tf;
+}
 
 let generator = null;
 let loading = null;
@@ -63,9 +72,12 @@ async function load() {
     };
     let env;   // hoisted: the ready message below reads it after the try block
     try {
-      const m = await _tf;   // CDN import failure lands in this catch → loadfailed (loud)
+      const m = await getTf();   // CDN import failure lands in this catch → loadfailed (loud)
       env = m.env;
       env.backends.onnx.wasm.numThreads = config.threads;
+      // Proxy mode: route model weight fetches through the same-origin cache proxy.
+      if (config.remoteHost) env.remoteHost = config.remoteHost;
+      if (config.remotePathTemplate) env.remotePathTemplate = config.remotePathTemplate;
       generator = await m.pipeline('text-generation', config.model, { device: config.device, dtype: config.dtype, progress_callback });
     } catch (err) {
       // Don't fall back in here — the main thread owns the policy (e.g. a big model that

@@ -1,0 +1,17 @@
+{{- if and .Values.cache.enabled .Values.proxy.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "silent-notetaker.fullname" . }}-cache
+  labels:
+    {{- include "silent-notetaker.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.cache.size }}
+  {{- if .Values.cache.storageClass }}
+  storageClassName: {{ .Values.cache.storageClass }}
+  {{- end }}
+{{- end }}
